@@ -206,7 +206,7 @@ const CONTENT = {
     'Provide a safe environment for the visiting professional.',
     'Pay the agreed fees on time and give notice if you need to reschedule or cancel.',
   ] }],
-  contact: [{ phone: '+91 94440 84294', email: 'carevaadigital@gmail.com', whatsapp: '+91 94440 84294', hours: 'Open 24 x 7', address: '123 Health Street, Anna Nagar, Chennai, TN 600040', careersEmail: 'carevaadigital@gmail.com', careersPhone: '+91 98000 28229' }],
+  contact: [{ phone: '+91 94440 84294', email: 'carevaadigital@gmail.com', whatsapp: '+91 94440 84294', hours: 'Open 24 x 7', address: '123 Health Street, Anna Nagar, Chennai, TN 600040', careersEmail: 'carevaadigital@gmail.com', careersPhone: '+91 94440 84294' }],
   cities: [
     { name: 'Chennai', desc: 'Tamil Nadu', icon: 'Sun', accent: 'amber' },
     { name: 'Bangalore', desc: 'Karnataka', icon: 'Laptop', accent: 'green' },

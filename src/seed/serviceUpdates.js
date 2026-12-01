@@ -121,6 +121,19 @@ async function run() {
     await Counter.updateOne({ _id: 'migration:contact-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
   }
 
+  // 7. careers phone number (Dec 2026) – replaces only the old placeholder, once
+  if (!(await Counter.exists({ _id: 'migration:careers-phone-2026-12' }))) {
+    const contact = await SiteContent.findOne({ key: 'contact' });
+    const c = contact?.items?.[0];
+    if (c && (!c.careersPhone || String(c.careersPhone).replace(/\D/g, '').endsWith('9800028229'))) {
+      contact.items = [{ ...c, careersPhone: '+91 94440 84294' }, ...contact.items.slice(1)];
+      contact.markModified('items');
+      await contact.save();
+      done.push('careers phone number updated');
+    }
+    await Counter.updateOne({ _id: 'migration:careers-phone-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
+  }
+
   if (once) await Counter.updateOne({ _id: 'migration:services-2026-11' }, { $set: { seq: 1 } }, { upsert: true });
   if (done.length) console.log(`[services] ${done.join('; ')}`);
 }
