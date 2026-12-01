@@ -98,6 +98,29 @@ async function run() {
     faqs.markModified('items'); await faqs.save();
   }
 
+  // 6. Carevaa contact number and email (Dec 2026) – replaces only the old placeholder values, once,
+  //    so anything the admin saves later in Admin → Website content → Contact is never overwritten
+  if (!(await Counter.exists({ _id: 'migration:contact-2026-12' }))) {
+    const contact = await SiteContent.findOne({ key: 'contact' });
+    const c = contact?.items?.[0];
+    if (c) {
+      const PHONE = '+91 94440 84294';
+      const EMAIL = 'carevaadigital@gmail.com';
+      const next = { ...c };
+      if (!c.phone || /^1800[-\s]?123[-\s]?4567$/.test(String(c.phone).trim())) next.phone = PHONE;
+      if (!c.email || /^hello@carevi?aa?\.com$/i.test(String(c.email).trim())) next.email = EMAIL;
+      if (!c.whatsapp) next.whatsapp = PHONE;
+      if (!c.careersEmail || /^careers@carevi?aa?\.com$/i.test(String(c.careersEmail).trim())) next.careersEmail = EMAIL;
+      if (JSON.stringify(next) !== JSON.stringify(c)) {
+        contact.items = [next, ...contact.items.slice(1)];
+        contact.markModified('items');
+        await contact.save();
+        done.push('contact number and email updated');
+      }
+    }
+    await Counter.updateOne({ _id: 'migration:contact-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
+  }
+
   if (once) await Counter.updateOne({ _id: 'migration:services-2026-11' }, { $set: { seq: 1 } }, { upsert: true });
   if (done.length) console.log(`[services] ${done.join('; ')}`);
 }
