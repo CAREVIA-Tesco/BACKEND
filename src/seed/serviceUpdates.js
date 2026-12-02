@@ -134,6 +134,32 @@ async function run() {
     await Counter.updateOne({ _id: 'migration:careers-phone-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
   }
 
+  // 8. old placeholder phone numbers / emails anywhere in the website text (FAQs, pages, careers …) –
+  //    replaced once with the real Carevaa contact; careers uses the main email
+  if (!(await Counter.exists({ _id: 'migration:contact-text-2026-12' }))) {
+    const PHONE = '+91 94440 84294';
+    const EMAIL = 'carevaadigital@gmail.com';
+    const swaps = [
+      [/1800[-\s]?123[-\s]?4567/g, PHONE],
+      [/(\+91[-\s]?)?98000[-\s]?28229/g, PHONE],
+      [/\b(hello|careers|info|support|contact|care)@carevi?aa?\.com\b/gi, EMAIL],
+    ];
+    const fix = (v) => {
+      if (typeof v === 'string') return swaps.reduce((s, [re, to]) => s.replace(re, to), v);
+      if (Array.isArray(v)) return v.map(fix);
+      if (v && typeof v === 'object' && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)]));
+      return v;
+    };
+    let changed = 0;
+    for (const doc of await SiteContent.find()) {
+      let items = fix(JSON.parse(JSON.stringify(doc.items || [])));
+      if (doc.key === 'contact' && items[0]) items = [{ ...items[0], careersEmail: items[0].email || EMAIL }, ...items.slice(1)];
+      if (JSON.stringify(items) !== JSON.stringify(doc.items || [])) { doc.items = items; doc.markModified('items'); await doc.save(); changed += 1; }
+    }
+    if (changed) done.push(`contact details updated in ${changed} website section(s)`);
+    await Counter.updateOne({ _id: 'migration:contact-text-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
+  }
+
   if (once) await Counter.updateOne({ _id: 'migration:services-2026-11' }, { $set: { seq: 1 } }, { upsert: true });
   if (done.length) console.log(`[services] ${done.join('; ')}`);
 }
