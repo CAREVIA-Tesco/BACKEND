@@ -50,6 +50,13 @@ async function fieldsFrom(body, existing) {
   const name = clean(body.name ?? existing?.name, 80);
   if (!name) throw new ApiError(400, "Please enter the customer's name");
   const f = { type, name, place: clean(body.place ?? existing?.place, 80) };
+  // optional photo: a small JPEG/PNG/WebP sent as a data URL (the admin page resizes it first); '' removes it
+  if (body.photo !== undefined) {
+    const photo = String(body.photo || '');
+    if (photo && !/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo)) throw new ApiError(400, 'Please upload the photo as a JPG, PNG or WebP image');
+    if (photo.length > 400 * 1024) throw new ApiError(400, 'The photo is too large – please choose a smaller image');
+    f.photo = photo;
+  }
   if (body.show !== undefined) f.show = body.show === true || body.show === 'true' || body.show === 'show';
   if (body.order !== undefined && Number.isFinite(Number(body.order))) f.order = Number(body.order);
   if (type === 'text') {
