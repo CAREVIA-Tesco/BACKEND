@@ -173,6 +173,21 @@ async function run() {
     await Counter.updateOne({ _id: 'migration:instagram-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
   }
 
+  // 10. service photos that match the service (Dec 2026) – Ayurveda, Lab Tests, Baby Care and Homeopathy
+  //     used borrowed photos (physiotherapy / elderly care). Only the old default pictures are replaced;
+  //     a photo the admin uploaded is kept.
+  if (!(await Counter.exists({ _id: 'migration:service-photos-2026-12' }))) {
+    const OLD = ['', '/hero.png', '/service-homecare.png', '/homecare-hero.png', '/homecare-section.jpg'];
+    const NEW = { ayurveda: '/service-ayurveda.jpg', 'lab-tests': '/service-lab-tests.jpg', 'baby-care': '/service-baby-care.jpg', homeopathy: '/service-homeopathy.jpg' };
+    let n = 0;
+    for (const [key, image] of Object.entries(NEW)) {
+      const r = await Service.updateOne({ key, $or: [{ image: { $in: OLD } }, { image: null }, { image: { $exists: false } }] }, { $set: { image } });
+      n += r.modifiedCount || 0;
+    }
+    if (n) done.push(`${n} service photo(s) updated`);
+    await Counter.updateOne({ _id: 'migration:service-photos-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
+  }
+
   if (once) await Counter.updateOne({ _id: 'migration:services-2026-11' }, { $set: { seq: 1 } }, { upsert: true });
   if (done.length) console.log(`[services] ${done.join('; ')}`);
 }
