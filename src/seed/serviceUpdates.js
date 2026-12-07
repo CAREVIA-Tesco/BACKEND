@@ -160,6 +160,19 @@ async function run() {
     await Counter.updateOne({ _id: 'migration:contact-text-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
   }
 
+  // 9. Carevaa Instagram page (Dec 2026) – added to the contact details once; an Instagram link
+  //    already saved by the admin is kept as it is
+  if (!(await Counter.exists({ _id: 'migration:instagram-2026-12' }))) {
+    const doc = await SiteContent.findOne({ key: 'contact' });
+    const first = doc?.items?.[0];
+    if (doc && first && typeof first === 'object' && !String(first.instagram || '').trim()) {
+      doc.items = [{ ...first, instagram: 'https://www.instagram.com/carevaadigital' }, ...doc.items.slice(1)];
+      doc.markModified('items'); await doc.save();
+      done.push('Instagram page added to contact details');
+    }
+    await Counter.updateOne({ _id: 'migration:instagram-2026-12' }, { $set: { seq: 1 } }, { upsert: true });
+  }
+
   if (once) await Counter.updateOne({ _id: 'migration:services-2026-11' }, { $set: { seq: 1 } }, { upsert: true });
   if (done.length) console.log(`[services] ${done.join('; ')}`);
 }
