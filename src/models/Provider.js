@@ -90,6 +90,27 @@ const providerSchema = new mongoose.Schema(
     },
     status: { type: String, enum: ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED'], default: 'PENDING' },
     verifiedAt: Date,
+    // partner dashboard: Online / Offline switch (shown to the care team when they arrange bookings)
+    availability: {
+      online: { type: Boolean, default: false },
+      updatedAt: Date,
+    },
+    // documents uploaded from the partner dashboard for verification (files are only sent to the owner and admins)
+    documents: [
+      new mongoose.Schema(
+        {
+          kind: { type: String, required: true }, // 'Registration certificate', 'Degree certificate' …
+          fileName: String,
+          file: { type: String, select: false }, // data:image/... or data:application/pdf;base64,...
+          mime: String,
+          status: { type: String, enum: ['Pending', 'Verified', 'Rejected'], default: 'Pending' },
+          note: String, // reason shown to the professional when rejected
+          uploadedAt: { type: Date, default: Date.now },
+          reviewedAt: Date,
+        },
+        { _id: true }
+      ),
+    ],
   },
   { timestamps: true }
 );
@@ -110,6 +131,9 @@ providerSchema.set('toJSON', {
     ret.rating = ret.reviews ? Number(ret.rating || 0).toFixed(1) : 'New'; // no reviews yet -> no rating
     if (ret.bank) delete ret.bank.accountNumber;
     if (ret.aadhaar && !Object.keys(ret.aadhaar).length) delete ret.aadhaar;
+    if (Array.isArray(ret.documents)) {
+      ret.documents = ret.documents.map((d) => ({ id: d._id?.toString(), kind: d.kind, fileName: d.fileName, mime: d.mime, status: d.status, note: d.note, uploadedAt: d.uploadedAt, reviewedAt: d.reviewedAt }));
+    }
     if (ret.user) ret.user = ret.user.toString();
     ret.offers = offersOf(ret);
     ret.modes = modesOf(ret);

@@ -6,6 +6,7 @@ import Enquiry from '../models/Enquiry.js';
 import JobApplication from '../models/JobApplication.js';
 import { ApiError, asyncHandler } from '../middleware/error.js';
 import { shortDate } from '../utils/format.js';
+import { notifyProvider } from '../services/notify.js';
 import { linkGuestRecords } from './authController.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -278,10 +279,12 @@ export const providerPayouts = asyncHandler(async (_req, res) => {
   const map = new Map();
   payments.forEach((p) => {
     const key = p.provider.toString();
-    const row = map.get(key) || { providerId: key, provider: p.providerName, gross: 0, refunds: 0, paid: 0, lastPayoutAt: null };
+    const row = map.get(key) || { providerId: key, provider: p.providerName, gross: 0, refunds: 0, paid: 0, requested: 0, lastPayoutAt: null };
     if (p.type === 'Payment' && p.status === 'Success') row.gross += p.amount || 0;
     if (p.type === 'Payment' && p.status === 'Refunded') row.refunds += p.amount || 0;
-    if (p.type === 'Payout') {
+    // a payout the professional asked for from their dashboard, not transferred yet
+    if (p.type === 'Payout' && p.status === 'Pending') row.requested += p.amount || 0;
+    if (p.type === 'Payout' && p.status === 'Success') {
       row.paid += p.amount || 0;
       if (!row.lastPayoutAt || p.paidAt > row.lastPayoutAt) row.lastPayoutAt = p.paidAt;
     }
@@ -305,7 +308,7 @@ export const providerPayouts = asyncHandler(async (_req, res) => {
     .sort((a, b) => b.pending - a.pending || b.gross - a.gross);
 
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  const processedThisMonth = payments.filter((p) => p.type === 'Payout' && p.paidAt >= monthStart).reduce((t, p) => t + p.amount, 0);
+  const processedThisMonth = payments.filter((p) => p.type === 'Payout' && p.status === 'Success' && p.paidAt >= monthStart).reduce((t, p) => t + p.amount, 0);
   res.json({
     success: true,
     payouts,
@@ -313,6 +316,7 @@ export const providerPayouts = asyncHandler(async (_req, res) => {
       pending: payouts.reduce((t, p) => t + p.pending, 0),
       processedThisMonth,
       providersPaid: payouts.filter((p) => p.paid > 0).length,
+      requested: payouts.reduce((t, p) => t + p.requested, 0),
     },
   });
 });
@@ -323,18 +327,29 @@ export const processPayout = asyncHandler(async (req, res) => {
   if (!provider) throw new ApiError(404, 'Provider not found');
   const payments = await Payment.find({ provider: provider._id }).select('amount type status').lean();
   const gross = payments.filter((p) => p.type === 'Payment' && p.status === 'Success').reduce((t, p) => t + p.amount, 0);
-  const paid = payments.filter((p) => p.type === 'Payout').reduce((t, p) => t + p.amount, 0);
+  const paid = payments.filter((p) => p.type === 'Payout' && p.status === 'Success').reduce((t, p) => t + p.amount, 0);
   const pending = gross - Math.round(gross * 0.1) - paid;
   if (pending <= 0) throw new ApiError(400, 'No pending payout for this provider');
-  const payout = await Payment.create({
-    provider: provider._id,
-    providerName: provider.name,
-    amount: pending,
-    method: 'bank',
-    status: 'Success',
-    type: 'Payout',
-    paidAt: new Date(),
-    note: provider.bank?.accountLast4 ? `Bank transfer to A/C ••••${provider.bank.accountLast4}` : 'Bank transfer',
-  });
+  // a payout request from the partner dashboard becomes this transfer (one request at a time)
+  const note = provider.bank?.accountLast4 ? `Bank transfer to A/C ••••${provider.bank.accountLast4}` : 'Bank transfer';
+  const requested = await Payment.findOne({ provider: provider._id, type: 'Payout', status: 'Pending' }).sort({ createdAt: 1 });
+  let payout;
+  if (requested) {
+    Object.assign(requested, { amount: pending, status: 'Success', paidAt: new Date(), note });
+    payout = await requested.save();
+    await Payment.deleteMany({ provider: provider._id, type: 'Payout', status: 'Pending', _id: { $ne: requested._id } });
+  } else {
+    payout = await Payment.create({
+      provider: provider._id,
+      providerName: provider.name,
+      amount: pending,
+      method: 'bank',
+      status: 'Success',
+      type: 'Payout',
+      paidAt: new Date(),
+      note,
+    });
+  }
+  await notifyProvider(provider, { type: 'payment', title: 'Payout sent', body: `₹${pending.toLocaleString('en-IN')} has been transferred to your bank account${provider.bank?.accountLast4 ? ` (••••${provider.bank.accountLast4})` : ''}.`, link: '/doctor/dashboard?tab=Earnings%20%26%20Payouts' });
   res.status(201).json({ success: true, message: 'Payout processed', payout });
 });

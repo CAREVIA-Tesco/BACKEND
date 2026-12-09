@@ -3,7 +3,7 @@ import Provider from '../models/Provider.js';
 import Appointment from '../models/Appointment.js';
 import { providerMatches, matchingProviders, scheduleFromEnquiry, OPEN_STATUSES } from '../services/requestFlow.js';
 import { ApiError, asyncHandler } from '../middleware/error.js';
-import { notifyAdmins, notifyUser, notifyUsers, notifyAppointment, LINKS } from '../services/notify.js';
+import { notifyAdmins, notifyUser, notifyUsers, notifyAppointment, notifyProvider, LINKS } from '../services/notify.js';
 import { checkSlot } from '../services/slotBooking.js';
 import { offersOf, TYPE_LABEL } from '../utils/slots.js';
 import { Service } from '../models/Catalog.js';
@@ -42,7 +42,8 @@ async function notifyNewEnquiry(enquiry) {
 // POST /api/enquiries  (public; a logged-in patient is linked automatically)
 export const createEnquiry = asyncHandler(async (req, res) => {
   const b = req.body || {};
-  const type = ENQUIRY_TYPES.includes(b.type) ? b.type : 'callback';
+  // support tickets are only raised from the partner dashboard (POST /api/partner/tickets)
+  const type = ENQUIRY_TYPES.includes(b.type) && b.type !== 'support' ? b.type : 'callback';
   const name = clean(b.name, 100) || req.user?.name || (type === 'booking' ? 'Website visitor' : undefined);
   const phone = clean(b.phone, 20) || req.user?.phone;
   const email = clean(b.email, 120) || (type === 'contact' || type === 'partner' ? undefined : req.user?.email);
@@ -229,7 +230,7 @@ export const trackEnquiry = asyncHandler(async (req, res) => {
 export const myEnquiries = asyncHandler(async (req, res) => {
   const or = [{ patientUser: req.user._id }];
   if (digits(req.user.phone).length === 10) or.push({ phone: { $regex: `${digits(req.user.phone)}$` } });
-  const list = await Enquiry.find({ $or: or }).sort({ createdAt: -1 }).limit(100);
+  const list = await Enquiry.find({ $or: or, type: { $ne: 'support' } }).sort({ createdAt: -1 }).limit(100);
   res.json({ success: true, enquiries: list.map((e) => e.toPublic()) });
 });
 
@@ -337,6 +338,10 @@ export const updateEnquiry = asyncHandler(async (req, res) => {
   const latest = enquiry.timeline[enquiry.timeline.length - 1];
   if (enquiry.patientUser && latest && Date.now() - new Date(latest.at).getTime() < 5000 && (b.status || clean(b.publicNote, 300))) {
     await notifyUser(enquiry.patientUser, { type: 'request', title: `Request ${enquiry.code}: ${enquiry.status}`, body: latest.note, link: LINKS.patient('Requests') });
+  }
+  // a partner's support ticket: the reply goes to the professional's dashboard
+  if (enquiry.type === 'support' && enquiry.raisedBy && latest && Date.now() - new Date(latest.at).getTime() < 5000 && (b.status || clean(b.publicNote, 300))) {
+    await notifyProvider(enquiry.raisedBy, { type: 'account', title: `Ticket ${enquiry.code}: ${enquiry.status}`, body: latest.note, link: LINKS.doctor('Help & Support') });
   }
   res.json({ success: true, enquiry });
 });

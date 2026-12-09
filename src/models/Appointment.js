@@ -1,6 +1,19 @@
 import mongoose from 'mongoose';
 import { nextCode } from './Counter.js';
 import { dateLabel, shortDate, STATUS_COLORS } from '../utils/format.js';
+import { carePlanOf, attendanceSummary, isOngoing } from '../utils/partnerServices.js';
+
+// Nurse / caretaker / baby care duty: one entry per check-in (date is the India-time day, YYYY-MM-DD)
+const attendanceSchema = new mongoose.Schema(
+  {
+    date: String,
+    checkInAt: { type: Date, required: true },
+    checkOutAt: Date,
+    note: { type: String, maxlength: 1000 }, // work done during the shift
+    handover: { type: String, maxlength: 1000 }, // shift handover for the next professional / family
+  },
+  { _id: true }
+);
 
 const appointmentSchema = new mongoose.Schema(
   {
@@ -36,6 +49,15 @@ const appointmentSchema = new mongoose.Schema(
     enquiry: { type: mongoose.Schema.Types.ObjectId, ref: 'Enquiry' }, // created from a website request
     assignedBy: String, // 'admin' (care team assigned) | 'provider' (professional accepted an open request)
     reviewed: { type: Boolean, default: false },
+    // care services: set by the care team when they arrange the booking (worked out from the booking when empty)
+    carePlan: {
+      careType: String, // '12 Hours Nursing Care', 'Weekly Care' …
+      shift: { type: String, enum: ['Day', 'Night', '24 Hours', null], default: undefined },
+      hoursPerDay: Number,
+      endDate: Date, // last day of a multi-day booking
+      hourlyRate: Number,
+    },
+    attendance: { type: [attendanceSchema], default: undefined },
   },
   { timestamps: true }
 );
@@ -95,6 +117,9 @@ appointmentSchema.set('toJSON', {
       assignedBy: ret.assignedBy,
       visitNotes: ret.visitNotes,
       reviewed: !!ret.reviewed,
+      carePlan: carePlanOf(ret),
+      attendance: attendanceSummary(ret),
+      ongoing: isOngoing(ret),
       reason: ret.reason,
       createdAt: ret.createdAt,
     };

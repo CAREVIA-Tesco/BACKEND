@@ -123,6 +123,7 @@ export async function scheduleFromEnquiry(enquiry, provider, { date, time, consu
     providerSpec: provider.spec,
     scheduledAt,
     timeSlot: slot,
+    duration: enquiry.dutyHours || undefined, // Nurse Care / Care Taker / Baby Care: 24, 12 or 6 hours
     consultationType: type,
     serviceType,
     title: TITLES[type],

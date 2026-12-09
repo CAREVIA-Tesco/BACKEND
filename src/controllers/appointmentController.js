@@ -9,6 +9,7 @@ import { syncEnquiryFromAppointment } from '../services/requestFlow.js';
 import { notifyAppointment } from '../services/notify.js';
 import { slotToMin, minTo12, istDay, atIST, TYPE_LABEL } from '../utils/slots.js';
 import { visitTypesForProfession, visitTypesForService } from '../utils/serviceRules.js';
+import { partnerServicesOf, serviceTypeFilter } from '../utils/partnerServices.js';
 
 const TITLES = { online: 'Online Consultation', clinic: 'Clinic Consultation', home: 'Home Consultation' };
 const LOCATIONS = { online: 'Virtual', clinic: 'Main Clinic', home: 'Patient Home' };
@@ -43,11 +44,18 @@ function parseLooseDate(value) {
   return withYear;
 }
 
-async function scopedFilter(user) {
+async function scopedFilter(user, service) {
   if (user.role === 'admin') return {};
   if (user.role === 'doctor') {
-    const provider = await Provider.findOne({ user: user._id }).select('_id');
-    return { provider: provider ? provider._id : null };
+    const provider = await Provider.findOne({ user: user._id }).select('_id profession services servicesOffered');
+    if (!provider) return { provider: null };
+    // partner dashboards: ?service= limits the list to one of the professional's own services
+    if (service) {
+      const services = partnerServicesOf(provider);
+      if (!services.includes(service)) throw new ApiError(403, 'This service is not part of your registration');
+      return { provider: provider._id, ...serviceTypeFilter(services, service) };
+    }
+    return { provider: provider._id };
   }
   return { patientUser: user._id };
 }
@@ -63,7 +71,7 @@ async function loadForUser(id, user) {
 
 // GET /api/appointments?status=&scope=upcoming|past&search=
 export const listAppointments = asyncHandler(async (req, res) => {
-  const filter = await scopedFilter(req.user);
+  const filter = await scopedFilter(req.user, req.user.role === 'doctor' ? req.query.service : undefined);
   const { status, scope, search, providerId, patientId } = req.query;
   if (status) filter.status = status;
   if (scope === 'upcoming') filter.status = { $in: ACTIVE };
@@ -196,6 +204,9 @@ export const completeAppointment = asyncHandler(async (req, res) => {
     weight: Number.isFinite(weight) && weight > 0 ? weight : undefined,
     completedAt: new Date(),
   };
+  // care duty: an open check-in is closed when the service is completed
+  (appt.attendance || []).forEach((a) => { if (!a.checkOutAt) a.checkOutAt = new Date(); });
+  if (appt.attendance?.length) appt.markModified('attendance');
   if (appt.paymentStatus === 'Pending') {
     appt.paymentStatus = 'Paid';
     await Payment.updateMany({ appointment: appt._id, status: 'Pending' }, { status: 'Success', paidAt: new Date() });

@@ -81,6 +81,12 @@ export const notifyAppointment = safe(async (appt, event, actorRole) => {
       await toAdmins('Appointment cancelled', `${appt.code} (${pat} with ${who}, ${at}) was cancelled by ${by}.`);
       break;
     }
+    case 'CheckedIn':
+      await toPatient(`${who} has checked in`, `${who} started the duty for ${appt.code} at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.`);
+      break;
+    case 'CheckedOut':
+      await toPatient(`${who} has checked out`, `${who} finished the duty for ${appt.code} at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.`);
+      break;
     default:
       break;
   }

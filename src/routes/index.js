@@ -18,6 +18,7 @@ import * as pincode from '../controllers/pincodeController.js';
 import * as notifications from '../controllers/notificationController.js';
 import * as clinic from '../controllers/clinicController.js';
 import * as passwordReset from '../controllers/passwordResetController.js';
+import * as partner from '../controllers/partnerController.js';
 
 const router = Router();
 const adminOnly = [protect, authorize('admin')];
@@ -109,6 +110,28 @@ router.patch('/appointments/:id/reschedule', protect, appointments.rescheduleApp
 router.patch('/appointments/:id/complete', protect, authorize('doctor', 'admin'), appointments.completeAppointment);
 router.patch('/appointments/:id/cancel', protect, appointments.cancelAppointment);
 router.patch('/appointments/:id/status', protect, authorize('doctor', 'admin'), appointments.updateAppointmentStatus);
+
+// Partner dashboards (doctors, nurses, caretakers, baby care …): one login, the dashboard follows the registered service.
+// Every route works on the signed-in professional's own profile and bookings only.
+const partnerOnly = [protect, authorize('doctor')];
+router.get('/partner/overview', ...partnerOnly, partner.overview);
+router.patch('/partner/availability', ...partnerOnly, partner.setAvailability);
+router.get('/partner/customers', ...partnerOnly, partner.customers);
+router.get('/partner/earnings', ...partnerOnly, partner.earnings);
+router.post('/partner/payouts', ...partnerOnly, partner.requestPayout);
+router.put('/partner/bank', ...partnerOnly, partner.updateBank);
+router.get('/partner/tickets', ...partnerOnly, partner.listTickets);
+router.post('/partner/tickets', ...partnerOnly, partner.createTicket);
+router.get('/partner/documents', ...partnerOnly, partner.listDocuments);
+router.post('/partner/documents', ...partnerOnly, partner.uploadDocument);
+router.get('/partner/documents/:docId/file', ...partnerOnly, partner.documentFile);
+router.delete('/partner/documents/:docId', ...partnerOnly, partner.deleteDocument);
+router.get('/partner/reviews/summary', ...partnerOnly, partner.reviewSummary);
+router.post('/appointments/:id/check-in', ...partnerOnly, partner.checkIn);
+router.post('/appointments/:id/check-out', ...partnerOnly, partner.checkOut);
+router.patch('/appointments/:id/care-plan', ...adminOnly, partner.updateCarePlan);
+router.get('/admin/providers/:id/documents/:docId/file', ...adminOnly, partner.adminDocumentFile);
+router.patch('/admin/providers/:id/documents/:docId', ...adminOnly, partner.adminReviewDocument);
 
 // Admin
 router.get('/admin/stats', ...adminOnly, admin.dashboardStats);

@@ -214,6 +214,8 @@ const publicProvider = (p, inactiveSet = new Set()) => {
   delete j.email;
   delete j.user;
   delete j.aadhaar;
+  delete j.documents;
+  delete j.availability;
   // fees only for the consultation types the professional offers
   if (!j.offers?.home) delete j.fee;
   if (!j.offers?.clinic) { delete j.clinicFee; delete j.clinic; }

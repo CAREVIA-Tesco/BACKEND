@@ -4,7 +4,7 @@ import { shortDate } from '../utils/format.js';
 
 // Leads from the public website: "Request a callback", care-plan enquiries,
 // "Post your requirement", Contact Us and Partner With Us forms, and the 2-step "Book Now" request.
-export const ENQUIRY_TYPES = ['booking', 'callback', 'plan', 'requirement', 'contact', 'partner', 'referral'];
+export const ENQUIRY_TYPES = ['booking', 'callback', 'plan', 'requirement', 'contact', 'partner', 'referral', 'support'];
 export const ENQUIRY_STATUSES = ['New', 'Contacted', 'Scheduled', 'Converted', 'Closed'];
 
 const timelineSchema = new mongoose.Schema(
@@ -67,6 +67,10 @@ const enquirySchema = new mongoose.Schema(
     broadcastAt: Date,
     declinedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Provider' }],
     closedReason: String,
+    // 'support': a ticket raised from the partner dashboard (Help & Support -> Raise a ticket)
+    raisedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Provider' },
+    ticketCategory: { type: String, trim: true },
+    relatedBooking: { type: String, trim: true }, // booking code the ticket is about
   },
   { timestamps: true }
 );
@@ -125,6 +129,9 @@ const base = (ret) => ({
   appointmentCode: ret.appointmentCode,
   closedReason: ret.closedReason,
   referrerName: ret.referrer?.name,
+  raisedById: ret.raisedBy?.toString(),
+  ticketCategory: ret.ticketCategory,
+  relatedBooking: ret.relatedBooking,
   createdAt: ret.createdAt,
   createdLabel: shortDate(ret.createdAt),
 });
