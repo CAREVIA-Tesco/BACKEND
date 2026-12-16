@@ -7,7 +7,7 @@ import Enquiry from '../models/Enquiry.js';
 import Review from '../models/Review.js';
 import { ApiError, asyncHandler } from '../middleware/error.js';
 import { notifyAdmins, notifyProvider, notifyAppointment, LINKS } from '../services/notify.js';
-import { PARTNER_SERVICES, partnerServicesOf, serviceTypeFilter, serviceOfAppointment, isOngoing, carePlanOf, DOCTOR_PROFESSIONS } from '../utils/partnerServices.js';
+import { PARTNER_SERVICES, partnerServicesOf, serviceTypeFilter, serviceOfAppointment, isOngoing, carePlanOf, DOCTOR_PROFESSIONS, usesAttendance } from '../utils/partnerServices.js';
 import { istDay, offersOf } from '../utils/slots.js';
 import { shortDate } from '../utils/format.js';
 
@@ -33,7 +33,7 @@ export function pickService(services, requested) {
 function serviceInfo(key, provider) {
   const s = PARTNER_SERVICES[key];
   const offers = offersOf(provider);
-  const info = { key, label: s.label, short: s.short, careTypes: s.careTypes, attendance: s.attendance };
+  const info = { key, label: s.label, short: s.short, careTypes: s.careTypes, attendance: s.attendance, attendanceVisits: s.attendanceVisits || null };
   if (key === 'doctor') {
     // only the consultations this doctor registered for
     info.consultations = [
@@ -390,7 +390,7 @@ async function ownBooking(req) {
 export const checkIn = asyncHandler(async (req, res) => {
   const { provider, services, appt } = await ownBooking(req);
   const svc = PARTNER_SERVICES[serviceOfAppointment(appt, services)];
-  if (!svc?.attendance) throw new ApiError(400, 'Check-in is used for care duty bookings only');
+  if (!usesAttendance(svc, appt)) throw new ApiError(400, 'Check-in is used for home visits and care duty bookings only');
   if (appt.status !== 'Confirmed') throw new ApiError(400, appt.status === 'Waiting' ? 'Please accept the booking before checking in' : `This booking is ${appt.status.toLowerCase()}`);
   const plan = carePlanOf(appt);
   const today = istDay(new Date());

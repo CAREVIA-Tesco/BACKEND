@@ -18,7 +18,9 @@ export const PARTNER_SERVICES = {
     // bookings of these service types belong here, plus any booking that has no service type
     serviceTypes: ['home-doctor', 'doctor-visit', 'ayurveda', 'homeopathy'],
     careTypes: [],
-    attendance: false,
+    // doctors can mark "reached" / "left" on home visits only (clinic and online stay as they are)
+    attendance: true,
+    attendanceVisits: ['home'],
   },
   'nurse-care': {
     key: 'nurse-care',
@@ -50,7 +52,9 @@ export const PARTNER_SERVICES = {
     short: 'Physio',
     serviceTypes: ['physiotherapy'],
     careTypes: [],
+    // check-in / check-out for home sessions only
     attendance: true,
+    attendanceVisits: ['home'],
   },
   'lab-tests': {
     key: 'lab-tests',
@@ -78,6 +82,13 @@ const NAME_TO_SERVICE = {
 
 // Which dashboards this professional may open, primary first.
 // The services they registered decide it; a profile without registered services gets its profession's dashboard.
+// does this booking use check-in / check-out? (care duty always; doctor & physio only on home visits)
+export function usesAttendance(svc, appt) {
+  if (!svc?.attendance) return false;
+  if (!svc.attendanceVisits) return true;
+  return svc.attendanceVisits.includes(appt?.consultationType || '');
+}
+
 export function partnerServicesOf(provider) {
   if (!provider) return [];
   const natural = PRIMARY[provider.profession] || 'doctor';
