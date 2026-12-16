@@ -132,7 +132,7 @@ function providerFields(body) {
   }
   if (body.loc !== undefined && body.city === undefined) f.city = body.loc;
   if (body.clinic) f.clinic = body.clinic;
-  if (body.bank) {
+  if (body.bank && [body.bank.holderName, body.bank.bankName, body.bank.accountNumber, body.bank.ifsc].some((v) => String(v || '').trim())) {
     const acc = String(body.bank.accountNumber || '').replace(/\s/g, '');
     f.bank = {
       holderName: body.bank.holderName,
@@ -365,10 +365,13 @@ export async function prepareNewProvider(body, account) {
   }
   if (!String(b.city || '').trim()) throw new ApiError(400, 'Please enter the city where you work');
   if (!/^[1-9]\d{5}$/.test(String(b.pincode || '').trim())) throw new ApiError(400, 'Please enter a valid 6-digit PIN code');
+  // bank details are optional at sign-up (needed later only to receive payouts) – but if any are given, all four are needed
   const bank = b.bank || {};
-  if (!String(bank.holderName || '').trim() || !String(bank.bankName || '').trim() || !String(bank.accountNumber || '').trim() || !String(bank.ifsc || '').trim()) {
-    throw new ApiError(400, 'Please fill in all bank details');
+  const bankParts = [bank.holderName, bank.bankName, bank.accountNumber, bank.ifsc].map((v) => String(v || '').trim());
+  if (bankParts.some(Boolean) && !bankParts.every(Boolean)) {
+    throw new ApiError(400, 'Please complete all bank details, or leave them empty and add them later');
   }
+  if (!bankParts.some(Boolean)) delete b.bank;
   const ad = b.aadhaar || {};
   if (!String(ad.number || '').trim()) throw new ApiError(400, isLab ? 'Please enter the owner or contact person ID number' : 'Please enter your Aadhaar number');
   if (!String(ad.photo || '').trim()) throw new ApiError(400, isLab ? 'Please upload a photo of the owner or contact person ID card' : 'Please upload a photo of your Aadhaar card');

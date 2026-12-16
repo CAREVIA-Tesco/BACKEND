@@ -305,7 +305,7 @@ function verificationOf(provider) {
   const items = [
     { kind: 'Aadhaar / ID proof', required: true, status: provider.aadhaar?.photoUploaded ? (approved ? 'Verified' : 'Submitted') : 'Missing', fromProfile: true },
     { kind: 'Registration number', required: !['Caretaker'].includes(provider.profession), status: provider.registrationNumber ? (approved ? 'Verified' : 'Submitted') : 'Missing', fromProfile: true, detail: provider.registrationNumber || '' },
-    { kind: 'Bank account', required: true, status: provider.bank?.accountLast4 ? 'Submitted' : 'Missing', fromProfile: true, detail: provider.bank?.accountLast4 ? `••••${provider.bank.accountLast4}` : '' },
+    { kind: 'Bank account', required: false, status: provider.bank?.accountLast4 ? 'Submitted' : 'Missing', fromProfile: true, detail: provider.bank?.accountLast4 ? `••••${provider.bank.accountLast4}` : 'Optional – add it in Earnings & Payouts to receive payouts' },
     ...requiredFor(provider).map((kind) => {
       const d = latest(kind);
       return { kind, required: true, status: d ? (d.status === 'Pending' ? 'Submitted' : d.status) : 'Missing', note: d?.status === 'Rejected' ? d.note : '' };
