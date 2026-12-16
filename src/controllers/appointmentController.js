@@ -9,7 +9,8 @@ import { syncEnquiryFromAppointment } from '../services/requestFlow.js';
 import { notifyAppointment } from '../services/notify.js';
 import { slotToMin, minTo12, istDay, atIST, TYPE_LABEL } from '../utils/slots.js';
 import { visitTypesForProfession, visitTypesForService } from '../utils/serviceRules.js';
-import { partnerServicesOf, serviceTypeFilter } from '../utils/partnerServices.js';
+import { partnerServicesOf, serviceTypeFilter, carePlanOf } from '../utils/partnerServices.js';
+import { checkSlot } from '../services/slotBooking.js';
 
 const TITLES = { online: 'Online Consultation', clinic: 'Clinic Consultation', home: 'Home Consultation' };
 const LOCATIONS = { online: 'Virtual', clinic: 'Main Clinic', home: 'Patient Home' };
@@ -178,16 +179,28 @@ export const rescheduleAppointment = asyncHandler(async (req, res) => {
   const base = parseLooseDate(date);
   if (!base) throw new ApiError(400, 'Invalid date');
   const newAt = combine(base, time);
+  const byPatient = req.user.role === 'patient';
+  if (byPatient) {
+    // patients pick one of the professional's free slots; the professional then accepts the new time
+    if ((appt.attendance || []).length) throw new ApiError(400, 'This visit has already started – please call the Carevaa team to change it');
+    if ((carePlanOf(appt).days || 1) > 1) throw new ApiError(400, 'Multi-day care bookings are changed by the Carevaa care team – please call us');
+    if (Math.abs(newAt.getTime() - new Date(appt.scheduledAt).getTime()) < 60 * 1000) throw new ApiError(400, 'Please choose a different time');
+    const provider = await Provider.findById(appt.provider?._id || appt.provider);
+    if (!provider || provider.status !== 'ACTIVE') throw new ApiError(400, 'This professional is not taking bookings right now – please call the Carevaa team');
+    const check = await checkSlot(provider, appt.consultationType, newAt);
+    if (!check.ok) throw new ApiError(check.status || 400, check.message);
+  }
   const clash = await Appointment.findOne({ _id: { $ne: appt._id }, provider: appt.provider?._id || appt.provider, scheduledAt: newAt, status: { $in: ACTIVE } });
   if (clash) throw new ApiError(409, 'That time is already booked for this professional. Please choose another slot.');
   appt.scheduledAt = newAt;
   appt.timeSlot = time;
   appt.rescheduled = true;
-  appt.status = 'Confirmed';
+  appt.status = byPatient ? 'Waiting' : 'Confirmed';
+  appt.waitingAlertAt = undefined;
   await appt.save();
   await syncEnquiryFromAppointment(appt, 'Rescheduled', req.user.role);
-  await notifyAppointment(appt, 'Rescheduled', req.user.role);
-  res.json({ success: true, message: 'Appointment rescheduled', appointment: appt });
+  await notifyAppointment(appt, byPatient ? 'RescheduleRequested' : 'Rescheduled', req.user.role);
+  res.json({ success: true, message: byPatient ? `New time sent to ${appt.providerName} – you will be told when they accept it` : 'Appointment rescheduled', appointment: appt });
 });
 
 // PATCH /api/appointments/:id/complete  { symptoms, prescription }

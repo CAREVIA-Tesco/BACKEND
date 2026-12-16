@@ -1,6 +1,7 @@
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
 import Provider from '../models/Provider.js';
+import { sendPush } from './push.js';
 
 // Creating a notification must never break the action that caused it, so every helper swallows errors.
 const safe = (fn) => async (...args) => {
@@ -22,13 +23,17 @@ export const LINKS = {
 
 export const notifyUser = safe(async (userId, data) => {
   if (!userId) return null;
-  return Notification.create({ user: userId, ...data });
+  const n = await Notification.create({ user: userId, ...data });
+  sendPush([userId], data); // to the user's phones too (not awaited)
+  return n;
 });
 
 export const notifyUsers = safe(async (userIds, data) => {
   const ids = [...new Set((userIds || []).filter(Boolean).map(String))];
   if (!ids.length) return [];
-  return Notification.insertMany(ids.map((user) => ({ user, ...data })));
+  const list = await Notification.insertMany(ids.map((user) => ({ user, ...data })));
+  sendPush(ids, data);
+  return list;
 });
 
 export const notifyAdmins = safe(async (data) => {
@@ -62,8 +67,25 @@ export const notifyAppointment = safe(async (appt, event, actorRole) => {
       await toAdmins('New appointment', `${pat} with ${who} on ${at} (${appt.code}).`);
       break;
     case 'Confirmed':
-      await toPatient('Visit confirmed', `${who} confirmed your ${kind} on ${at} (${appt.code}).`);
+      await toPatient('Visit confirmed', `${who} confirmed your ${kind} on ${at} (${appt.code}).${appt.consultationType === 'online' ? ' Join the video call from your appointment at that time.' : ''}`);
       await toDoctor('Appointment confirmed', `${appt.code} with ${firstName(pat)} on ${at} is confirmed.`);
+      break;
+    case 'RescheduleRequested':
+      await toDoctor('New time requested', `${firstName(pat)} moved ${appt.code} to ${at}. Please accept the new time or decline.`);
+      await toAdmins('Patient changed the time', `${appt.code} (${pat} with ${who}) moved to ${at} – waiting for ${who}.`);
+      break;
+    case 'NoShow':
+      await toPatient('Visit missed', `${who} marked ${appt.code} (${at}) as missed – you were not available. Please book again or call the Carevaa team.`);
+      await toAdmins('Patient not available', `${appt.code}: ${who} could not meet ${pat} on ${at} (no-show).`);
+      break;
+    case 'Expired':
+      await toPatient('Visit not confirmed', `${who} did not confirm your ${kind} on ${at} (${appt.code}). Our care team will call you to arrange another time or professional.`);
+      await toDoctor('Booking expired', `${appt.code} with ${firstName(pat)} on ${at} expired because it was not accepted in time.`);
+      await toAdmins('Booking expired – call the patient', `${appt.code} (${pat} with ${who}, ${at}) was never accepted. Please call ${pat}.`);
+      break;
+    case 'NotAnswered':
+      await toDoctor('Please answer this booking', `${firstName(pat)} is waiting for you to accept ${appt.code} on ${at}.`);
+      await toAdmins('Booking not answered yet', `${who} has not answered ${appt.code} (${pat}, ${at}). You may want to call them or reassign it.`);
       break;
     case 'Rescheduled':
       await toPatient('Visit rescheduled', `Your ${kind} with ${who} is now on ${at} (${appt.code}).`);
@@ -82,7 +104,7 @@ export const notifyAppointment = safe(async (appt, event, actorRole) => {
       break;
     }
     case 'CheckedIn':
-      await toPatient(`${who} has checked in`, `${who} started the duty for ${appt.code} at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.`);
+      await toPatient(`${who} has checked in`, `${who} ${['nurse-care', 'care-taker', 'baby-care'].includes(appt.serviceType) ? 'started the duty for' : 'has reached you for'} ${appt.code} at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.`);
       break;
     case 'CheckedOut':
       await toPatient(`${who} has checked out`, `${who} finished the duty for ${appt.code} at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.`);

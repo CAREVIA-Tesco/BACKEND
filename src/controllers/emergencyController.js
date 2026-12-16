@@ -10,14 +10,15 @@ export const createEmergency = asyncHandler(async (req, res) => {
   if (!name) throw new ApiError(400, 'Patient name is required');
   if (!phone || String(phone).replace(/\D/g, '').length < 10) throw new ApiError(400, 'A valid phone number is required');
   if (!location) throw new ApiError(400, 'Location is required');
+  const cut = (v, n) => (v === undefined || v === null ? undefined : String(v).trim().slice(0, n));
   const request = await EmergencyRequest.create({
     patientUser: req.user?.role === 'patient' ? req.user._id : undefined,
-    patientName: name,
-    phone,
-    location,
-    type,
-    priority,
-    notes,
+    patientName: cut(name, 100),
+    phone: String(phone).replace(/\D/g, '').slice(-10),
+    location: cut(location, 300),
+    type: cut(type, 80),
+    priority: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(priority) ? priority : 'HIGH',
+    notes: cut(notes, 1000),
   });
   await notifyAdmins({ type: 'urgent', title: 'Emergency request', body: `${name} (${phone}) – ${type || 'emergency'} at ${location}.`, link: '/admin/emergency' });
   res.status(201).json({ success: true, message: 'Emergency request received. Our team will call you shortly.', request });

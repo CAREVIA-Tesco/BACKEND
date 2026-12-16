@@ -46,6 +46,9 @@ const appointmentSchema = new mongoose.Schema(
       completedAt: Date,
     },
     cancelledBy: String,
+    noShow: { type: Boolean, default: undefined }, // the patient was not available at the visit time
+    meetingLink: String, // online consultation: the professional's own video link (else the Carevaa room below)
+    waitingAlertAt: Date, // care team alerted that the professional has not answered yet
     enquiry: { type: mongoose.Schema.Types.ObjectId, ref: 'Enquiry' }, // created from a website request
     assignedBy: String, // 'admin' (care team assigned) | 'provider' (professional accepted an open request)
     reviewed: { type: Boolean, default: false },
@@ -62,6 +65,15 @@ const appointmentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// a cancelled booking never keeps an open check-in (the professional could not check in anywhere else)
+appointmentSchema.pre('save', function closeAttendanceOnCancel(next) {
+  if (this.status === 'Cancelled' && (this.attendance || []).some((a) => !a.checkOutAt)) {
+    this.attendance.forEach((a) => { if (!a.checkOutAt) { a.checkOutAt = new Date(); if (!a.note) a.note = 'Booking cancelled'; } });
+    this.markModified('attendance');
+  }
+  next();
+});
+
 appointmentSchema.pre('save', async function assignCode(next) {
   if (this.code) return next();
   this.code = await nextCode('appointment', 'APPT', 3);
@@ -69,6 +81,11 @@ appointmentSchema.pre('save', async function assignCode(next) {
 });
 
 const TYPE_LABEL = { online: 'Online', clinic: 'In-Clinic', home: 'Home Visit' };
+
+// Online consultations get a private video room (Jitsi Meet, free, works in the browser and the Jitsi app)
+// unless the professional set their own link (Google Meet / Zoom …).
+export const videoRoomOf = (a) => `https://meet.jit.si/Carevaa-${a.code || 'Visit'}-${String(a._id).slice(-8)}`;
+const videoLinkOf = (a) => (a.consultationType === 'online' && a.status === 'Confirmed' ? a.meetingLink || videoRoomOf(a) : null);
 
 appointmentSchema.set('toJSON', {
   virtuals: true,
@@ -111,6 +128,10 @@ appointmentSchema.set('toJSON', {
       paymentStatus: ret.paymentStatus,
       paymentMethod: ret.paymentMethod,
       rescheduled: ret.rescheduled,
+      videoLink: videoLinkOf(ret),
+      ownVideoLink: !!ret.meetingLink,
+      noShow: !!ret.noShow,
+      cancelledBy: ret.cancelledBy,
       reason: ret.reason,
       fromRequest: !!ret.enquiry,
       enquiryId: ret.enquiry ? ret.enquiry.toString() : null,

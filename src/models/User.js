@@ -34,6 +34,7 @@ const userSchema = new mongoose.Schema(
     // forgot password by SMS OTP (only used when Twilio Verify is not configured)
     resetOtp: { type: new mongoose.Schema({ hash: String, expiresAt: Date, attempts: Number }, { _id: false }), select: false, default: undefined },
     resetOtpSentAt: { type: [Date], select: false, default: undefined }, // recent sends, for rate limits
+    pushTokens: { type: [String], select: false, default: undefined }, // Expo push tokens of the user's phones (mobile app)
   },
   { timestamps: true }
 );

@@ -67,6 +67,8 @@ router.get('/notifications', protect, notifications.listNotifications);
 router.post('/notifications/read-all', protect, notifications.markAllRead);
 router.patch('/notifications/:id/read', protect, notifications.markRead);
 router.delete('/notifications', protect, notifications.clearNotifications);
+router.post('/notifications/push-token', protect, notifications.savePushToken);
+router.delete('/notifications/push-token', protect, notifications.removePushToken);
 // Forgot password: SMS OTP through Twilio (patients and professionals only)
 router.post('/auth/forgot-password', passwordReset.forgotPassword);
 router.post('/auth/verify-otp', passwordReset.verifyOtp);
@@ -129,6 +131,8 @@ router.delete('/partner/documents/:docId', ...partnerOnly, partner.deleteDocumen
 router.get('/partner/reviews/summary', ...partnerOnly, partner.reviewSummary);
 router.post('/appointments/:id/check-in', ...partnerOnly, partner.checkIn);
 router.post('/appointments/:id/check-out', ...partnerOnly, partner.checkOut);
+router.patch('/appointments/:id/no-show', ...partnerOnly, partner.markNoShow);
+router.patch('/appointments/:id/video-link', ...partnerOnly, partner.setVideoLink);
 router.patch('/appointments/:id/care-plan', ...adminOnly, partner.updateCarePlan);
 router.get('/admin/providers/:id/documents/:docId/file', ...adminOnly, partner.adminDocumentFile);
 router.patch('/admin/providers/:id/documents/:docId', ...adminOnly, partner.adminReviewDocument);
@@ -143,6 +147,7 @@ router.get('/admin/payments', ...adminOnly, admin.listPayments);
 router.post('/admin/payments/:id/refund', ...adminOnly, admin.refundPayment);
 router.get('/admin/payouts', ...adminOnly, admin.providerPayouts);
 router.post('/admin/payouts/:providerId', ...adminOnly, admin.processPayout);
+router.post('/admin/payouts/:providerId/commission', ...adminOnly, admin.recordCommission);
 
 // Catalog
 router.get('/specializations', catalog.listSpecializations);

@@ -13,9 +13,10 @@ const paymentSchema = new mongoose.Schema(
     amount: { type: Number, required: true },
     method: { type: String, default: 'upi' }, // gpay | phonepe | upi | cash
     status: { type: String, enum: ['Success', 'Pending', 'Failed', 'Refunded'], default: 'Pending' },
-    type: { type: String, enum: ['Payment', 'Refund', 'Payout'], default: 'Payment' },
+    type: { type: String, enum: ['Payment', 'Refund', 'Payout', 'Commission'], default: 'Payment' }, // Commission = paid by a professional to Carevaa
     paidAt: Date,
     note: String, // refund reason / payout note
+    reference: String, // bank UTR / transaction number of a payout or commission payment
   },
   { timestamps: true }
 );
@@ -42,6 +43,7 @@ paymentSchema.set('toJSON', {
     type: ret.type,
     providerId: ret.provider?.toString(),
     note: ret.note,
+    reference: ret.reference,
     date: shortDate(ret.paidAt || ret.createdAt),
     createdAt: ret.createdAt,
   }),

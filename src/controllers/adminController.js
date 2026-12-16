@@ -6,6 +6,7 @@ import Enquiry from '../models/Enquiry.js';
 import JobApplication from '../models/JobApplication.js';
 import { ApiError, asyncHandler } from '../middleware/error.js';
 import { shortDate } from '../utils/format.js';
+import { settle } from '../utils/settlement.js';
 import { notifyProvider } from '../services/notify.js';
 import { linkGuestRecords } from './authController.js';
 
@@ -269,43 +270,49 @@ export const refundPayment = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Refund processed', payment, refund });
 });
 
-// GET /api/admin/payouts – earnings per provider (successful payments minus 10% platform commission)
+// GET /api/admin/payouts – what Carevaa owes each professional (or is owed by them).
+// Cash collected at visits stays with the professional, so only fees paid to Carevaa are paid out, and the
+// commission on cash visits is netted off (see utils/settlement.js).
 export const providerPayouts = asyncHandler(async (_req, res) => {
-  const [payments, completedCounts] = await Promise.all([
-    Payment.find({ provider: { $ne: null } }).select('provider providerName amount type status paidAt').lean(),
+  const [payments, completedCounts, providers] = await Promise.all([
+    Payment.find({ provider: { $ne: null } }).select('provider providerName amount type status paidAt method').lean(),
     Appointment.aggregate([{ $match: { status: 'Completed' } }, { $group: { _id: '$provider', count: { $sum: 1 } } }]),
+    Provider.find({}).select('bank.accountLast4 bank.ifsc bank.bankName').lean(),
   ]);
   const completedMap = Object.fromEntries(completedCounts.map((c) => [c._id?.toString(), c.count]));
-  const map = new Map();
+  const bankMap = Object.fromEntries(providers.map((p) => [p._id.toString(), p.bank?.accountLast4 ? `${p.bank.bankName || 'Bank'} ••••${p.bank.accountLast4}` : '']));
+  const groups = new Map();
   payments.forEach((p) => {
     const key = p.provider.toString();
-    const row = map.get(key) || { providerId: key, provider: p.providerName, gross: 0, refunds: 0, paid: 0, requested: 0, lastPayoutAt: null };
-    if (p.type === 'Payment' && p.status === 'Success') row.gross += p.amount || 0;
-    if (p.type === 'Payment' && p.status === 'Refunded') row.refunds += p.amount || 0;
-    // a payout the professional asked for from their dashboard, not transferred yet
-    if (p.type === 'Payout' && p.status === 'Pending') row.requested += p.amount || 0;
-    if (p.type === 'Payout' && p.status === 'Success') {
-      row.paid += p.amount || 0;
-      if (!row.lastPayoutAt || p.paidAt > row.lastPayoutAt) row.lastPayoutAt = p.paidAt;
-    }
-    map.set(key, row);
+    const g = groups.get(key) || { name: p.providerName, list: [] };
+    g.list.push(p);
+    groups.set(key, g);
   });
-  const payouts = [...map.values()]
-    .map((r) => {
-      const commission = Math.round(r.gross * 0.1);
-      const net = r.gross - commission;
-      const pending = Math.max(net - r.paid, 0);
+  const payouts = [...groups.entries()]
+    .map(([providerId, g]) => {
+      const m = settle(g.list);
+      const lastPayout = g.list.filter((p) => p.type === 'Payout' && p.status === 'Success').sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt))[0];
       return {
-        ...r,
-        appointments: completedMap[r.providerId] || 0,
-        commission,
-        net,
-        pending,
-        status: pending > 0 ? 'Pending' : 'Paid',
-        payoutDate: r.lastPayoutAt ? shortDate(r.lastPayoutAt) : '-',
+        providerId,
+        provider: g.name,
+        appointments: completedMap[providerId] || 0,
+        gross: m.gross,
+        cashCollected: m.cashCollected,
+        onlineGross: m.onlineGross,
+        commission: m.commission,
+        refunds: g.list.filter((p) => p.type === 'Payment' && p.status === 'Refunded').reduce((t, p) => t + (p.amount || 0), 0),
+        net: m.net,
+        paid: m.paidOut,
+        requested: m.pendingPayout,
+        // the transfer to make now (includes an amount the professional requested)
+        pending: m.available + m.pendingPayout,
+        commissionDue: m.commissionDue,
+        bank: bankMap[providerId] || '',
+        status: m.available + m.pendingPayout > 0 ? 'Pending' : m.commissionDue > 0 ? 'Due' : 'Paid',
+        payoutDate: lastPayout ? shortDate(lastPayout.paidAt) : '-',
       };
     })
-    .sort((a, b) => b.pending - a.pending || b.gross - a.gross);
+    .sort((a, b) => b.pending - a.pending || b.commissionDue - a.commissionDue || b.gross - a.gross);
 
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   const processedThisMonth = payments.filter((p) => p.type === 'Payout' && p.status === 'Success' && p.paidAt >= monthStart).reduce((t, p) => t + p.amount, 0);
@@ -314,6 +321,7 @@ export const providerPayouts = asyncHandler(async (_req, res) => {
     payouts,
     summary: {
       pending: payouts.reduce((t, p) => t + p.pending, 0),
+      commissionDue: payouts.reduce((t, p) => t + p.commissionDue, 0),
       processedThisMonth,
       providersPaid: payouts.filter((p) => p.paid > 0).length,
       requested: payouts.reduce((t, p) => t + p.requested, 0),
@@ -321,21 +329,25 @@ export const providerPayouts = asyncHandler(async (_req, res) => {
   });
 });
 
-// POST /api/admin/payouts/:providerId  – settle the pending amount for a provider
+const cleanRef = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+
+// POST /api/admin/payouts/:providerId  { reference }  – record the bank transfer of the amount due
 export const processPayout = asyncHandler(async (req, res) => {
   const provider = await Provider.findById(req.params.providerId);
   if (!provider) throw new ApiError(404, 'Provider not found');
-  const payments = await Payment.find({ provider: provider._id }).select('amount type status').lean();
-  const gross = payments.filter((p) => p.type === 'Payment' && p.status === 'Success').reduce((t, p) => t + p.amount, 0);
-  const paid = payments.filter((p) => p.type === 'Payout' && p.status === 'Success').reduce((t, p) => t + p.amount, 0);
-  const pending = gross - Math.round(gross * 0.1) - paid;
-  if (pending <= 0) throw new ApiError(400, 'No pending payout for this provider');
+  if (!provider.bank?.accountLast4 || !provider.bank?.ifsc) throw new ApiError(400, `${provider.name} has not added a bank account yet – ask them to add it in Earnings & Payouts first`);
+  const reference = cleanRef(req.body?.reference);
+  if (reference.length < 4) throw new ApiError(400, 'Enter the bank UTR / transaction number of the transfer');
+  const payments = await Payment.find({ provider: provider._id }).select('amount type status method').lean();
+  const m = settle(payments);
+  const pending = m.available + m.pendingPayout;
+  if (pending <= 0) throw new ApiError(400, m.commissionDue > 0 ? `Nothing to pay – ${provider.name} owes ₹${m.commissionDue.toLocaleString('en-IN')} commission on cash visits` : 'No pending payout for this provider');
   // a payout request from the partner dashboard becomes this transfer (one request at a time)
-  const note = provider.bank?.accountLast4 ? `Bank transfer to A/C ••••${provider.bank.accountLast4}` : 'Bank transfer';
+  const note = `Bank transfer to A/C ••••${provider.bank.accountLast4}`;
   const requested = await Payment.findOne({ provider: provider._id, type: 'Payout', status: 'Pending' }).sort({ createdAt: 1 });
   let payout;
   if (requested) {
-    Object.assign(requested, { amount: pending, status: 'Success', paidAt: new Date(), note });
+    Object.assign(requested, { amount: pending, status: 'Success', paidAt: new Date(), note, reference });
     payout = await requested.save();
     await Payment.deleteMany({ provider: provider._id, type: 'Payout', status: 'Pending', _id: { $ne: requested._id } });
   } else {
@@ -348,8 +360,37 @@ export const processPayout = asyncHandler(async (req, res) => {
       type: 'Payout',
       paidAt: new Date(),
       note,
+      reference,
     });
   }
-  await notifyProvider(provider, { type: 'payment', title: 'Payout sent', body: `₹${pending.toLocaleString('en-IN')} has been transferred to your bank account${provider.bank?.accountLast4 ? ` (••••${provider.bank.accountLast4})` : ''}.`, link: '/doctor/dashboard?tab=Earnings%20%26%20Payouts' });
+  await notifyProvider(provider, { type: 'payment', title: 'Payout sent', body: `₹${pending.toLocaleString('en-IN')} has been transferred to your bank account ••••${provider.bank.accountLast4} (ref ${reference}).`, link: '/doctor/dashboard?tab=Earnings%20%26%20Payouts' });
   res.status(201).json({ success: true, message: 'Payout processed', payout });
+});
+
+// POST /api/admin/payouts/:providerId/commission  { amount, reference }  – the professional paid the
+// commission they owe on cash visits
+export const recordCommission = asyncHandler(async (req, res) => {
+  const provider = await Provider.findById(req.params.providerId);
+  if (!provider) throw new ApiError(404, 'Provider not found');
+  const payments = await Payment.find({ provider: provider._id }).select('amount type status method').lean();
+  const { commissionDue } = settle(payments);
+  if (commissionDue <= 0) throw new ApiError(400, 'No commission is due from this provider');
+  const amount = req.body?.amount === undefined || req.body?.amount === '' ? commissionDue : Math.round(Number(req.body.amount));
+  if (!Number.isFinite(amount) || amount < 1) throw new ApiError(400, 'Enter a valid amount');
+  if (amount > commissionDue) throw new ApiError(400, `Only ₹${commissionDue.toLocaleString('en-IN')} is due`);
+  const reference = cleanRef(req.body?.reference);
+  if (reference.length < 4) throw new ApiError(400, 'Enter the UPI / bank reference of the payment received');
+  const entry = await Payment.create({
+    provider: provider._id,
+    providerName: provider.name,
+    amount,
+    method: 'bank',
+    status: 'Success',
+    type: 'Commission',
+    paidAt: new Date(),
+    note: 'Commission on cash visits received',
+    reference,
+  });
+  await notifyProvider(provider, { type: 'payment', title: 'Commission payment received', body: `We received ₹${amount.toLocaleString('en-IN')} commission (ref ${reference}). Thank you!`, link: '/doctor/dashboard?tab=Earnings%20%26%20Payouts' });
+  res.status(201).json({ success: true, message: 'Commission payment recorded', payment: entry });
 });

@@ -6,12 +6,12 @@ import Payment from '../models/Payment.js';
 import Enquiry from '../models/Enquiry.js';
 import Review from '../models/Review.js';
 import { ApiError, asyncHandler } from '../middleware/error.js';
-import { notifyAdmins, notifyProvider, notifyAppointment, LINKS } from '../services/notify.js';
+import { notifyAdmins, notifyProvider, notifyAppointment, notifyUser, LINKS } from '../services/notify.js';
 import { PARTNER_SERVICES, partnerServicesOf, serviceTypeFilter, serviceOfAppointment, isOngoing, carePlanOf, DOCTOR_PROFESSIONS, usesAttendance } from '../utils/partnerServices.js';
 import { istDay, offersOf } from '../utils/slots.js';
 import { shortDate } from '../utils/format.js';
+import { COMMISSION, settle, isCash } from '../utils/settlement.js';
 
-const COMMISSION = 0.1; // same platform fee as Admin -> Provider Payouts
 const ACTIVE = ['Waiting', 'Confirmed'];
 const clean = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 
@@ -52,12 +52,8 @@ const sum = (list, f) => list.reduce((t, x) => t + (Number(f(x)) || 0), 0);
 // money for the whole account (payouts are not split by service) + gross per booking
 async function moneyOf(provider) {
   const payments = await Payment.find({ provider: provider._id }).select('appointment amount type status paidAt createdAt note method txnId appointmentCode patientName').sort({ createdAt: -1 }).lean();
-  const gross = sum(payments.filter((p) => p.type === 'Payment' && p.status === 'Success'), (p) => p.amount);
-  const commission = Math.round(gross * COMMISSION);
-  const net = gross - commission;
-  const paidOut = sum(payments.filter((p) => p.type === 'Payout' && p.status === 'Success'), (p) => p.amount);
-  const pendingPayout = sum(payments.filter((p) => p.type === 'Payout' && p.status === 'Pending'), (p) => p.amount);
-  return { payments, gross, commission, net, paidOut, pendingPayout, available: Math.max(net - paidOut - pendingPayout, 0) };
+  // cash collected at the visit stays with the professional – see utils/settlement.js
+  return { payments, ...settle(payments) };
 }
 
 // GET /api/partner/overview?service=nurse-care
@@ -119,6 +115,8 @@ export const overview = asyncHandler(async (req, res) => {
       paidOut: money.paidOut,
       pendingPayout: money.pendingPayout,
       available: money.available,
+      cashCollected: money.cashCollected,
+      commissionDue: money.commissionDue,
     },
     rating: { average: provider.reviews ? Number(provider.rating || 0).toFixed(1) : null, count: provider.reviews || 0 },
     checkedIn: openShift ? { appointmentId: openShift.id, code: openShift.code, patient: openShift.patientName, since: openShift.attendance.find((x) => !x.checkOutAt).checkInAt } : null,
@@ -178,6 +176,8 @@ export const earnings = asyncHandler(async (req, res) => {
       net: p.type === 'Payment' && p.status === 'Success' ? p.amount - Math.round(p.amount * COMMISSION) : 0,
       type: p.type,
       status: p.status,
+      // who holds the money: cash is collected by the professional at the visit
+      collectedBy: p.type === 'Payment' ? (isCash(p) ? 'you' : 'carevaa') : null,
     };
   });
   const payouts = money.payments.filter((p) => p.type === 'Payout').map((p) => ({ id: p._id.toString(), txnId: p.txnId, amount: p.amount, status: p.status === 'Success' ? 'Paid' : p.status === 'Pending' ? 'Requested' : p.status, note: p.note, date: shortDate(p.paidAt || p.createdAt) }));
@@ -188,6 +188,8 @@ export const earnings = asyncHandler(async (req, res) => {
     summary: {
       gross: money.gross, commission: money.commission, net: money.net, commissionRate: COMMISSION * 100,
       paidOut: money.paidOut, pendingPayout: money.pendingPayout, available: money.available,
+      // cash the professional collected at visits (already with them) and the Carevaa commission they owe on it
+      cashCollected: money.cashCollected, onlineGross: money.onlineGross, commissionDue: money.commissionDue, commissionPaid: money.commissionPaid,
       thisMonth: thisMonth - Math.round(thisMonth * COMMISSION),
       unpaidBookings: sum(appts.filter((a) => a.status !== 'Cancelled' && a.paymentStatus === 'Pending'), (a) => a.fee),
     },
@@ -419,6 +421,46 @@ export const checkOut = asyncHandler(async (req, res) => {
   await notifyAppointment(appt, 'CheckedOut', 'doctor');
   res.json({ success: true, message: 'Checked out – attendance saved', appointment: appt });
 });
+
+// PATCH /api/appointments/:id/no-show  – the professional reached / waited but the patient was not available
+export const markNoShow = asyncHandler(async (req, res) => {
+  const { appt } = await ownBooking(req);
+  if (appt.status !== 'Confirmed') throw new ApiError(400, appt.status === 'Waiting' ? 'Accept or decline this booking instead' : `This booking is ${appt.status.toLowerCase()}`);
+  if (new Date(appt.scheduledAt).getTime() > Date.now()) throw new ApiError(400, 'You can mark a missed visit only after its start time');
+  appt.status = 'Cancelled';
+  appt.cancelledBy = 'doctor';
+  appt.noShow = true;
+  await appt.save(); // also closes an open check-in
+  await Payment.updateMany({ appointment: appt._id, status: 'Pending' }, { status: 'Failed' });
+  if (appt.enquiry) {
+    const enquiry = await Enquiry.findById(appt.enquiry);
+    if (enquiry && String(enquiry.appointment) === String(appt._id) && !['Converted', 'Closed'].includes(enquiry.status)) {
+      enquiry.status = 'Closed';
+      enquiry.closedReason = 'Patient not available at the visit time';
+      enquiry.timeline.push({ status: 'Closed', note: `${appt.providerName} could not meet you at the visit time. Please book again or call us.` });
+      await enquiry.save();
+    }
+  }
+  await notifyAppointment(appt, 'NoShow', 'doctor');
+  res.json({ success: true, message: 'Marked as missed – the patient and the care team are told', appointment: appt });
+});
+
+// PATCH /api/appointments/:id/video-link  { link }  – online consultation: use my own Meet / Zoom link
+// (empty link = back to the Carevaa video room)
+export const setVideoLink = asyncHandler(async (req, res) => {
+  const { appt } = await ownBooking(req);
+  if (appt.consultationType !== 'online') throw new ApiError(400, 'A video link is only used for online consultations');
+  if (!['Waiting', 'Confirmed'].includes(appt.status)) throw new ApiError(400, `This booking is ${appt.status.toLowerCase()}`);
+  const link = clean(req.body?.link, 300);
+  if (link && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(link)) throw new ApiError(400, 'Enter a full https:// link (Google Meet, Zoom …)');
+  appt.meetingLink = link || undefined;
+  await appt.save();
+  if (appt.status === 'Confirmed') await notifyUserOfLink(appt);
+  res.json({ success: true, message: link ? 'Video link saved – the patient sees it in their appointment' : 'Using the Carevaa video room', appointment: appt });
+});
+async function notifyUserOfLink(appt) {
+  if (appt.patientUser) await notifyUser(appt.patientUser, { type: 'appointment', title: 'Video call link updated', body: `${appt.providerName} updated the video link for ${appt.code}. Join from your appointment at the visit time.`, link: LINKS.patient('Appointments') });
+}
 
 // PATCH /api/appointments/:id/care-plan  (admin)  { careType, shift, hoursPerDay, endDate, hourlyRate }
 export const updateCarePlan = asyncHandler(async (req, res) => {

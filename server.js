@@ -5,6 +5,7 @@ import { seedDatabase } from './src/seed/seed.js';
 import { removeDemoDataOnce } from './src/seed/removeDemo.js';
 import { renumberCodesOnce } from './src/seed/renumberCodes.js';
 import { applyServiceUpdates } from './src/seed/serviceUpdates.js';
+import { startBookingSweep } from './src/services/bookingSweep.js';
 
 const PORT = process.env.PORT || 5000;
 
@@ -21,6 +22,7 @@ try {
   await applyServiceUpdates(); // Nov 2026 service list changes (BHS/Neuro Rehab/Diagnostic Rehab removed, General Medicine, visit types)
   // new doctor registrations stay PENDING until an admin approves them (Admin → Doctors & Providers)
   app.listen(PORT, () => console.log(`Carevaa API running on http://localhost:${PORT}`));
+  startBookingSweep(); // expires bookings nobody accepted, reminds professionals who have not answered
 } catch (err) {
   console.error('Failed to start server:', err.message);
   process.exit(1);
